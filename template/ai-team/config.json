@@ -1,0 +1,9 @@
+{
+  "maxRounds": 5,
+  "codexPath": "",
+  "codexModel": "",
+  "codexReasoningEffort": "medium",
+  "networkAccess": true,
+  "timeoutMinutes": 30,
+  "codexExtraArgs": []
+}

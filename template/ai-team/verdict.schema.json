@@ -1,0 +1,55 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["verdict", "summary", "stack", "totals", "failures", "commands_run", "tests_added_or_updated", "dispute_responses", "coverage_gaps", "notes"],
+  "properties": {
+    "verdict": { "type": "string", "enum": ["PASS", "FAIL", "BLOCKED"] },
+    "summary": { "type": "string" },
+    "stack": { "type": "string" },
+    "totals": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["passed", "failed", "skipped"],
+      "properties": {
+        "passed": { "type": "integer" },
+        "failed": { "type": "integer" },
+        "skipped": { "type": "integer" }
+      }
+    },
+    "failures": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["title", "severity", "test", "requirement", "expected", "actual", "likely_cause", "suspect_location", "reproduce"],
+        "properties": {
+          "title": { "type": "string" },
+          "severity": { "type": "string", "enum": ["critical", "major", "minor"] },
+          "test": { "type": "string" },
+          "requirement": { "type": "string" },
+          "expected": { "type": "string" },
+          "actual": { "type": "string" },
+          "likely_cause": { "type": "string" },
+          "suspect_location": { "type": "string" },
+          "reproduce": { "type": "string" }
+        }
+      }
+    },
+    "commands_run": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["command", "outcome"],
+        "properties": {
+          "command": { "type": "string" },
+          "outcome": { "type": "string" }
+        }
+      }
+    },
+    "tests_added_or_updated": { "type": "array", "items": { "type": "string" } },
+    "dispute_responses": { "type": "array", "items": { "type": "string" } },
+    "coverage_gaps": { "type": "array", "items": { "type": "string" } },
+    "notes": { "type": "string" }
+  }
+}

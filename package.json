@@ -1,0 +1,41 @@
+{
+  "name": "claude-codex-kit",
+  "version": "0.1.0",
+  "description": "Claude Code builds, OpenAI Codex tests: a two-agent build and QA loop you can drop into any project.",
+  "type": "module",
+  "bin": {
+    "claude-codex-kit": "bin/cli.js"
+  },
+  "files": [
+    "bin",
+    "lib",
+    "template"
+  ],
+  "scripts": {
+    "test": "node --test test/kit.test.js test/runner.test.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "keywords": [
+    "claude",
+    "claude-code",
+    "codex",
+    "openai-codex",
+    "ai-agents",
+    "multi-agent",
+    "testing",
+    "qa",
+    "code-generation"
+  ],
+  "author": "Manish Bhattarai",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/manishbhattarai8/claude-codex-kit.git"
+  },
+  "homepage": "https://github.com/manishbhattarai8/claude-codex-kit#readme",
+  "bugs": {
+    "url": "https://github.com/manishbhattarai8/claude-codex-kit/issues"
+  }
+}
