@@ -209,6 +209,29 @@ function runProcess(spec, { cwd, input, outLog, errLog, timeoutMs }) {
   });
 }
 
+// ---------------------------------------------------------------- session
+
+/** The session ID that `codex exec` prints in its header ("session id: <uuid>"), or null. */
+export function parseSessionId(text) {
+  const m = (text || '').match(/^\s*session id:\s*([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\s*$/im);
+  return m ? m[1] : null;
+}
+
+/**
+ * A command the user can paste into a terminal to open a round's Codex session.
+ * Background (`codex exec`) sessions are hidden from Codex's session lists,
+ * including the VS Code panel, but open fine by ID.
+ */
+export function resumeCommand(codex, sessionId, platform = process.platform) {
+  const win = platform === 'win32';
+  const quote = (s) => (win ? `"${s}"` : `'${s.replace(/'/g, `'\\''`)}'`);
+  let exe;
+  if (codex.source === 'PATH') exe = 'codex';
+  else if (['.js', '.mjs', '.cjs'].includes(path.extname(codex.path).toLowerCase())) exe = `node ${quote(codex.path)}`;
+  else exe = (win ? '& ' : '') + quote(codex.path);
+  return `${exe} resume ${sessionId}`;
+}
+
 // ---------------------------------------------------------------- prompt and report
 
 export function buildPrompt({ tester, task, scope, disputes, previous, round, root }) {
@@ -251,7 +274,7 @@ export function parseVerdict(raw) {
   }
 }
 
-export function renderReport(v, round, when = new Date()) {
+export function renderReport(v, round, when = new Date(), session = null) {
   const t = v.totals || {};
   const lines = [
     `# Codex QA report: round ${round}: **${v.verdict}**`,
@@ -260,10 +283,17 @@ export function renderReport(v, round, when = new Date()) {
     '',
     `**Totals:** ${t.passed ?? 0} passed, ${t.failed ?? 0} failed, ${t.skipped ?? 0} skipped`,
     '',
+  ];
+  if (session && session.id) {
+    lines.push(`**Codex session:** \`${session.id}\``);
+    if (session.resume) lines.push('', 'To see everything Codex did this round, run in a terminal:', '', '```', session.resume, '```');
+    lines.push('');
+  }
+  lines.push(
     '## Summary',
     '',
     v.summary || '',
-  ];
+  );
   const failures = v.failures || [];
   if (failures.length) {
     lines.push('', `## Failures (${failures.length})`);
@@ -363,8 +393,13 @@ async function main(argv) {
     console.log(`BLOCKED: could not start Codex (${res.error.message}).`);
     return EXIT.BLOCKED;
   }
+
+  const sessionId = parseSessionId(readText(errLog)) || parseSessionId(readText(outLog));
+  const session = sessionId ? { id: sessionId, resume: resumeCommand(codex, sessionId) } : null;
+  const sessionLine = session ? `\nCodex session: ${session.id}\nOpen it with: ${session.resume}` : '';
+
   if (res.timedOut) {
-    console.log(`BLOCKED: Codex timed out after ${timeoutMin} minutes. Logs: ${outLog}, ${errLog}`);
+    console.log(`BLOCKED: Codex timed out after ${timeoutMin} minutes. Logs: ${outLog}, ${errLog}${sessionLine}`);
     return EXIT.BLOCKED;
   }
 
@@ -372,19 +407,20 @@ async function main(argv) {
   const verdict = parseVerdict(raw);
   if (!verdict) {
     const tail = (readText(errLog) || '').split(/\r?\n/).slice(-40).join('\n');
-    console.log(`BLOCKED: Codex gave no readable verdict (exit code ${res.code}).\n` +
+    console.log(`BLOCKED: Codex gave no readable verdict (exit code ${res.code}).${sessionLine}\n` +
       `Last message: ${lastMessage}\nLogs: ${outLog}, ${errLog}\n--- stderr tail ---\n${tail}`);
     return EXIT.BLOCKED;
   }
 
-  const md = renderReport(verdict, round);
+  const md = renderReport(verdict, round, new Date(), session);
   fs.writeFileSync(file(`round-${round}.md`), md);
   fs.writeFileSync(file('latest.md'), md);
   fs.writeFileSync(file(`round-${round}.json`), raw);
   fs.writeFileSync(file('latest.json'), raw);
   const t = verdict.totals || {};
   fs.appendFileSync(file('history.log'),
-    `${new Date().toISOString()} round=${round} verdict=${verdict.verdict} passed=${t.passed ?? 0} failed=${t.failed ?? 0}\n`);
+    `${new Date().toISOString()} round=${round} verdict=${verdict.verdict} passed=${t.passed ?? 0} failed=${t.failed ?? 0}` +
+    `${session ? ` session=${session.id}` : ''}\n`);
 
   console.log(md);
   return EXIT[verdict.verdict];

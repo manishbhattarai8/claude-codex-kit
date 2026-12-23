@@ -6,6 +6,18 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Each round's report, `history.log` and console output now include the Codex
+  session ID and a command that opens the session (`codex resume <id>`).
+  Background `codex exec` sessions are otherwise hidden from Codex's session lists,
+  including the VS Code panel.
+
+### Changed
+
+- CI runs on Linux and Windows with Node 20, 22 and 24, using `actions/checkout`
+  and `actions/setup-node` v7. The macOS jobs were dropped.
+
 ## [0.1.0] - 2026-12-22
 
 ### Added

@@ -85,7 +85,7 @@ It exits with `0` for PASS, `1` for FAIL and `2` for BLOCKED, so you can use it 
 | `.ai-team/config.json` | Your settings (see below) |
 | `.ai-team/disputes.md` | Where Claude argues that a test is wrong. Codex rules on it next round |
 | `.ai-team/test-plan.md` | Codex's map from requirements to tests (Codex creates it) |
-| `.ai-team/reports/` | `latest.md`, plus each round's report, JSON, prompt and Codex logs (gitignored) |
+| `.ai-team/reports/` | `latest.md`, plus each round's report, JSON, prompt and Codex logs (gitignored). `history.log` has one line per round, with its Codex session ID |
 
 `init` never overwrites your content. It edits only its own marked block in
 `CLAUDE.md` and `AGENTS.md`. It does not replace a `/build` command that you
@@ -144,6 +144,13 @@ cheaper rounds, lower `maxRounds` or `codexReasoningEffort`.
 
 **Does the folder need to be a git repo?** No, but it helps. It lets you
 `git diff` what each agent did.
+
+**Why don't the test rounds show up in the Codex panel in VS Code?** Each
+round runs as a background `codex exec` session, and Codex leaves those out of
+its session lists. Every report starts with the round's Codex session ID and a
+command that opens it, for example `codex resume <session-id>`. Run that in a
+terminal to read everything Codex did that round, or to ask it follow-up
+questions. `codex resume --include-non-interactive` lists all of them.
 
 **Can I use it without Claude Code?** You can run the runner by hand, or from
 any other agent: `node .ai-team/codex-test.mjs --scope "..."`.
