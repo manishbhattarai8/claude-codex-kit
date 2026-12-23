@@ -30,7 +30,8 @@ behavior.
 ## Guidelines
 
 - **No runtime dependencies.** The kit should install instantly through `npx`.
-- **Cross-platform.** CI runs on Windows, macOS and Linux. Use `path.join`,
+- **Cross-platform.** The kit must work on Windows, macOS and Linux. CI runs
+  on Windows and Linux, so take extra care with macOS. Use `path.join`,
   and don't assume a particular shell.
 - **Never destroy user content.** `init` must stay safe to run again: it edits
   only marked sections and files it owns.
