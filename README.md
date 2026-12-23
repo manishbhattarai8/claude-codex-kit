@@ -119,7 +119,7 @@ permissions. Use git to review what each agent changed.
 | `maxRounds` | `5` | Number of build → test → fix rounds before Claude stops and reports |
 | `codexPath` | `""` | Path to the Codex binary. If empty: `CODEX_PATH` env var, then `PATH`, then the VS Code / Cursor / Windsurf extension |
 | `codexModel` | `""` | Codex model. If empty, it uses your `~/.codex/config.toml` default |
-| `codexReasoningEffort` | `"medium"` | `low` / `medium` / `high`. Leave it empty to use your Codex default |
+| `codexReasoningEffort` | `"medium"` | `low` / `medium` / `high`, passed as `--effort`, or as the older `model_reasoning_effort` setting if your Codex lacks that flag. Leave it empty to use your Codex default |
 | `networkAccess` | `true` | Lets Codex install test dependencies (npm, pip, and so on) inside its sandbox |
 | `timeoutMinutes` | `30` | Stops a Codex round that runs longer than this |
 | `codexExtraArgs` | `[]` | Extra arguments passed to `codex exec` |

@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { init } from '../lib/kit.js';
 import {
   buildCodexArgs, createProgressFormatter, DEFAULT_CONFIG, launchSpec, parseSessionId, parseVerdict, renderReport,
-  resumeCommand, shortCommand,
+  resumeCommand, shortCommand, supportsEffortFlag,
 } from '../template/ai-team/codex-test.mjs';
 
 const FAIL_VERDICT = {
@@ -46,6 +46,10 @@ const EVENTS = [
 const FAKE_CODEX = `
 import fs from 'node:fs';
 const args = process.argv.slice(2);
+if (args.includes('--help')) {
+  console.log(process.env.FAKE_HAS_EFFORT ? '  --effort <LEVEL>\\n          Reasoning effort' : '  -m, --model <MODEL>');
+  process.exit(0);
+}
 const stdin = fs.readFileSync(0, 'utf8');
 fs.writeFileSync(process.env.FAKE_RECORD, JSON.stringify({ args, stdin }));
 const out = args[args.indexOf('-o') + 1];
@@ -66,11 +70,11 @@ function setup() {
   return { dir, record: path.join(dir, 'record.json') };
 }
 
-function runRunner(dir, record, verdict, extraArgs = []) {
+function runRunner(dir, record, verdict, extraArgs = [], env = {}) {
   return spawnSync(process.execPath, [path.join(dir, '.ai-team/codex-test.mjs'), ...extraArgs], {
     cwd: dir,
     encoding: 'utf8',
-    env: { ...process.env, FAKE_RECORD: record, FAKE_VERDICT: verdict ?? '' },
+    env: { ...process.env, FAKE_RECORD: record, FAKE_VERDICT: verdict ?? '', ...env },
   });
 }
 
@@ -149,6 +153,32 @@ test('buildCodexArgs sandboxes Codex and reads the prompt from stdin', () => {
   assert.ok(args.includes('sandbox_workspace_write.network_access=true'));
   assert.ok(args.includes('--foo'));
   assert.equal(args.at(-1), '-');
+});
+
+test('buildCodexArgs sets reasoning effort with --effort, or the old -c setting', () => {
+  const opts = { root: '/p', schema: '/p/s.json', lastMessage: '/p/o.txt' };
+  const cfg = { ...DEFAULT_CONFIG, codexReasoningEffort: 'high' };
+  const flag = buildCodexArgs(cfg, opts);
+  assert.equal(flag[flag.indexOf('--effort') + 1], 'high');
+  assert.ok(!flag.some((a) => a.startsWith('model_reasoning_effort')));
+  const old = buildCodexArgs(cfg, { ...opts, effortFlag: false });
+  assert.ok(old.includes('model_reasoning_effort=high'));
+  assert.ok(!old.includes('--effort'));
+  const none = buildCodexArgs({ ...DEFAULT_CONFIG, codexReasoningEffort: '' }, opts);
+  assert.ok(!none.includes('--effort') && !none.some((a) => a.startsWith('model_reasoning_effort')));
+});
+
+test('the runner uses --effort only when this Codex has it', () => {
+  const { dir, record } = setup();
+  const pass = JSON.stringify({ ...FAIL_VERDICT, verdict: 'PASS', failures: [] });
+  runRunner(dir, record, pass, [], { FAKE_HAS_EFFORT: '1' });
+  let { args } = JSON.parse(fs.readFileSync(record, 'utf8'));
+  assert.equal(args[args.indexOf('--effort') + 1], 'medium');
+  runRunner(dir, record, pass);
+  ({ args } = JSON.parse(fs.readFileSync(record, 'utf8')));
+  assert.ok(!args.includes('--effort'));
+  assert.ok(args.includes('model_reasoning_effort=medium'));
+  assert.equal(supportsEffortFlag(path.join(dir, 'missing-codex.exe')), false);
 });
 
 test('launchSpec runs JS entry points with node', () => {

@@ -153,7 +153,20 @@ export function launchSpec(codexPath, args) {
 
 // ---------------------------------------------------------------- run codex
 
-export function buildCodexArgs(cfg, { root, schema, lastMessage }) {
+/**
+ * Whether this Codex has `codex exec --effort`. Newer versions deprecate the
+ * older `-c model_reasoning_effort=...` setting in its favor, and older
+ * versions do not know the flag, so ask the binary itself.
+ */
+export function supportsEffortFlag(codexPath) {
+  const spec = launchSpec(codexPath, ['exec', '--help']);
+  const r = spawnSync(spec.cmd, spec.args, {
+    shell: spec.shell, encoding: 'utf8', timeout: 20_000, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  return /(^|\s)--effort\b/m.test(`${r.stdout || ''}\n${r.stderr || ''}`);
+}
+
+export function buildCodexArgs(cfg, { root, schema, lastMessage, effortFlag = true }) {
   const args = [
     'exec', '--json', '--skip-git-repo-check', '--color', 'never',
     '-C', root,
@@ -162,7 +175,10 @@ export function buildCodexArgs(cfg, { root, schema, lastMessage }) {
     '-o', lastMessage,
   ];
   if (cfg.codexModel) args.push('-m', cfg.codexModel);
-  if (cfg.codexReasoningEffort) args.push('-c', `model_reasoning_effort=${cfg.codexReasoningEffort}`);
+  if (cfg.codexReasoningEffort) {
+    if (effortFlag) args.push('--effort', cfg.codexReasoningEffort);
+    else args.push('-c', `model_reasoning_effort=${cfg.codexReasoningEffort}`);
+  }
   if (cfg.networkAccess) args.push('-c', 'sandbox_workspace_write.network_access=true');
   args.push(...(cfg.codexExtraArgs || []));
   args.push('-'); // read the prompt from stdin
@@ -508,7 +524,12 @@ async function main(argv) {
   fs.writeFileSync(promptFile, prompt);
   fs.rmSync(lastMessage, { force: true });
 
-  const args = buildCodexArgs(cfg, { root, schema: path.join(teamDir, 'verdict.schema.json'), lastMessage });
+  const args = buildCodexArgs(cfg, {
+    root,
+    schema: path.join(teamDir, 'verdict.schema.json'),
+    lastMessage,
+    effortFlag: Boolean(cfg.codexReasoningEffort) && supportsEffortFlag(codex.path),
+  });
   const timeoutMin = Number(cfg.timeoutMinutes) || 30;
   console.log(`Codex QA round ${round} started at ${new Date().toLocaleTimeString()} (timeout ${timeoutMin} min). ` +
     `Codex: ${codex.path} (from ${codex.source})`);

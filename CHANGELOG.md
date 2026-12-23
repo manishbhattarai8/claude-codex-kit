@@ -21,6 +21,9 @@ All notable changes to this project are documented here. The format follows
 
 - The runner calls `codex exec --json`. Each round's full event stream is saved as
   `round-N.codex.jsonl` (it was a plain-text `round-N.codex.log`).
+- Reasoning effort is passed with `codex exec --effort`, which replaces the deprecated
+  `-c model_reasoning_effort=...` setting. With an older Codex that lacks the flag,
+  the runner falls back to the old setting.
 - CI runs on Linux and Windows with Node 20, 22 and 24, using `actions/checkout`
   and `actions/setup-node` v7. The macOS jobs were dropped.
 
