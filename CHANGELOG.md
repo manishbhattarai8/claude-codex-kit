@@ -12,9 +12,15 @@ All notable changes to this project are documented here. The format follows
   session ID and a command that opens the session (`codex resume <id>`).
   Background `codex exec` sessions are otherwise hidden from Codex's session lists,
   including the VS Code panel.
+- Live progress while Codex tests: what it says, each command with its result and
+  time, the files it changes and the tokens used. Printed to the console and written to
+  `.ai-team/reports/live.log`. Turn the printing off with `--quiet` or
+  `"liveProgress": false`.
 
 ### Changed
 
+- The runner calls `codex exec --json`. Each round's full event stream is saved as
+  `round-N.codex.jsonl` (it was a plain-text `round-N.codex.log`).
 - CI runs on Linux and Windows with Node 20, 22 and 24, using `actions/checkout`
   and `actions/setup-node` v7. The macOS jobs were dropped.
 

@@ -40,7 +40,8 @@ Run this **in the background**, since it can take several minutes:
 node .ai-team/codex-test.mjs --scope "<a paragraph: what you built or changed this round, entry points, how to install, run and build it>"
 ```
 
-When it finishes, read `.ai-team/reports/latest.md`.
+Tell the user they can follow Codex's progress live in
+`.ai-team/reports/live.log`. When it finishes, read `.ai-team/reports/latest.md`.
 
 ## 5. Act on the verdict
 

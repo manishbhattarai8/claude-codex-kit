@@ -85,7 +85,7 @@ It exits with `0` for PASS, `1` for FAIL and `2` for BLOCKED, so you can use it 
 | `.ai-team/config.json` | Your settings (see below) |
 | `.ai-team/disputes.md` | Where Claude argues that a test is wrong. Codex rules on it next round |
 | `.ai-team/test-plan.md` | Codex's map from requirements to tests (Codex creates it) |
-| `.ai-team/reports/` | `latest.md`, plus each round's report, JSON, prompt and Codex logs (gitignored). `history.log` has one line per round, with its Codex session ID |
+| `.ai-team/reports/` | `latest.md`, plus each round's report, JSON, prompt and Codex logs (gitignored). `live.log` follows the current round as it runs. `history.log` has one line per round, with its Codex session ID |
 
 `init` never overwrites your content. It edits only its own marked block in
 `CLAUDE.md` and `AGENTS.md`. It does not replace a `/build` command that you
@@ -123,6 +123,7 @@ permissions. Use git to review what each agent changed.
 | `networkAccess` | `true` | Lets Codex install test dependencies (npm, pip, and so on) inside its sandbox |
 | `timeoutMinutes` | `30` | Stops a Codex round that runs longer than this |
 | `codexExtraArgs` | `[]` | Extra arguments passed to `codex exec` |
+| `liveProgress` | `true` | Prints a short live summary of what Codex is doing (or pass `--quiet`). It is written to `.ai-team/reports/live.log` either way |
 
 To change how Codex tests (for example, always run Playwright, or enforce a
 coverage target), edit `.ai-team/tester-prompt.md`. Note that `init` refreshes
@@ -145,6 +146,21 @@ cheaper rounds, lower `maxRounds` or `codexReasoningEffort`.
 **Does the folder need to be a git repo?** No, but it helps. It lets you
 `git diff` what each agent did.
 
+**How do I watch Codex while it tests?** The runner prints a live summary:
+what Codex says, each command it runs with its result and time, the files it
+changes, and the tokens used. When Claude runs the round in the background,
+open `.ai-team/reports/live.log` in your editor to follow along. Each round's
+full event stream is kept in `round-N.codex.jsonl`.
+
+```
+[14:02:11] codex: I'll rerun the suite, lint and typecheck.
+[14:02:12]   run    npm run lint
+[14:02:16]   ok     npm run lint (4.7s)
+[14:02:16]   run    node --test tests/
+[14:02:18]   exit 1 node --test tests/ (1.9s)
+[14:02:40]   edit   tests/math.test.js
+```
+
 **Why don't the test rounds show up in the Codex panel in VS Code?** Each
 round runs as a background `codex exec` session, and Codex leaves those out of
 its session lists. Every report starts with the round's Codex session ID and a
@@ -160,7 +176,7 @@ any other agent: `node .ai-team/codex-test.mjs --scope "..."`.
 | Symptom | Fix |
 |---|---|
 | `BLOCKED: Codex CLI not found` | `npm i -g @openai/codex`, or set `codexPath` |
-| `BLOCKED: Codex gave no readable verdict` | See `.ai-team/reports/round-N.codex.err.log`. Usually you are not logged in (`codex login`) or a model name is wrong |
+| `BLOCKED: Codex gave no readable verdict` | See the last lines of `.ai-team/reports/live.log` and `round-N.codex.err.log`. Usually you are not logged in (`codex login`) or a model name is wrong |
 | Codex can't install packages | Set `networkAccess` to `true`, or preinstall the test dependencies |
 | Rounds time out | Increase `timeoutMinutes`, or narrow the scope of the round |
 | Claude asks for permission each round | Make sure `.claude/settings.json` allows `node .ai-team/codex-test.mjs` (`init` adds it) |

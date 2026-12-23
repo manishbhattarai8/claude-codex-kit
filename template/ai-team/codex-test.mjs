@@ -27,11 +27,14 @@ export const DEFAULT_CONFIG = Object.freeze({
   networkAccess: true,
   timeoutMinutes: 30,
   codexExtraArgs: [],
+  liveProgress: true,
 });
 
-const USAGE = `Usage: node .ai-team/codex-test.mjs [--scope "<what changed>"] [--round N]
+const USAGE = `Usage: node .ai-team/codex-test.mjs [--scope "<what changed>"] [--round N] [--quiet]
 
 Runs one Codex QA round on this project and writes .ai-team/reports/latest.md.
+While Codex works, a short live summary of what it is doing is printed and
+written to .ai-team/reports/live.log. --quiet turns the printing off.
 Exit code: 0 = PASS, 1 = FAIL, 2 = BLOCKED or error.`;
 
 const isWin = process.platform === 'win32';
@@ -152,7 +155,7 @@ export function launchSpec(codexPath, args) {
 
 export function buildCodexArgs(cfg, { root, schema, lastMessage }) {
   const args = [
-    'exec', '--skip-git-repo-check', '--color', 'never',
+    'exec', '--json', '--skip-git-repo-check', '--color', 'never',
     '-C', root,
     '-s', 'workspace-write',
     '--output-schema', schema,
@@ -177,16 +180,118 @@ function killTree(child) {
   }
 }
 
-function runProcess(spec, { cwd, input, outLog, errLog, timeoutMs }) {
+/**
+ * Turns the JSONL events that `codex exec --json` prints into a short progress
+ * feed: what Codex says, each command it runs and how it ended, the files it
+ * changes, and the tokens used. Command output, reasoning and the prompt are
+ * left out (the full events stay in round-N.codex.jsonl). Feed it one stdout
+ * line at a time; it returns the progress lines to show, if any. Lines that
+ * are not JSON are ignored.
+ */
+export function createProgressFormatter({ root = '', width = 160, now = Date.now } = {}) {
+  const clip = (s) => (s.length > width ? s.slice(0, width - 3) + '...' : s);
+  const oneLine = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
+  const rel = (p) => {
+    const r = root && path.isAbsolute(p) ? path.relative(root, p) : p;
+    return r && !r.startsWith('..') ? r.split(path.sep).join('/') : p;
+  };
+  const started = new Map(); // item id -> start time
+  const since = (id) => {
+    const t = started.get(id);
+    started.delete(id);
+    return t === undefined ? '' : ` (${((now() - t) / 1000).toFixed(1)}s)`;
+  };
+  return {
+    line(raw) {
+      let ev;
+      try {
+        ev = JSON.parse(raw);
+      } catch {
+        return [];
+      }
+      if (!ev || typeof ev !== 'object') return [];
+      const item = ev.item || {};
+      switch (`${ev.type}:${item.type || ''}`) {
+        case 'thread.started:':
+          return ev.thread_id ? [`session id: ${ev.thread_id}`] : [];
+        case 'item.started:command_execution':
+          started.set(item.id, now());
+          return [clip(`  ${'run'.padEnd(7)}${shortCommand(item.command)}`)];
+        case 'item.completed:command_execution': {
+          const code = item.exit_code;
+          const status = code === 0 ? 'ok' : code == null ? item.status || 'ended' : `exit ${code}`;
+          return [clip(`  ${(status + ' ').padEnd(7)}${shortCommand(item.command)}${since(item.id)}`)];
+        }
+        case 'item.completed:file_change':
+          return (item.changes || []).map((c) => clip(`  ${(c.kind === 'add' || c.kind === 'delete' ? c.kind : 'edit').padEnd(7)}${rel(c.path)}`));
+        case 'item.completed:agent_message':
+          return [item.phase === 'final_answer' || oneLine(item.text).startsWith('{')
+            ? 'codex: (sends its verdict)'
+            : clip(`codex: ${oneLine(item.text)}`)];
+        case 'item.completed:web_search':
+          return [clip(`  ${'search'.padEnd(7)}${oneLine(item.query)}`)];
+        case 'item.completed:mcp_tool_call':
+          return [clip(`  ${'tool'.padEnd(7)}${item.server || ''}${item.server ? '.' : ''}${item.tool || ''}`)];
+        case 'item.completed:error':
+        case 'error:':
+          return [clip(`error: ${oneLine(item.message || ev.message)}`)];
+        case 'turn.failed:':
+          return [clip(`error: ${oneLine(ev.error && ev.error.message)}`)];
+        case 'turn.completed:': {
+          const u = ev.usage || {};
+          const n = (x) => Number(x ?? 0).toLocaleString('en-US');
+          return u.input_tokens == null ? [] : [`tokens used: ${n(u.input_tokens)} in (${n(u.cached_input_tokens)} cached), ${n(u.output_tokens)} out`];
+        }
+        default:
+          return [];
+      }
+    },
+  };
+}
+
+/** A command as Codex reports it, without the shell wrapper it runs in. */
+export function shortCommand(command) {
+  let cmd = Array.isArray(command) ? command.join(' ') : String(command ?? '');
+  const single = cmd.match(/^"?[^\s"]*?(?:powershell|pwsh|bash|zsh|sh|cmd)(?:\.exe)?"?\s+(?:-\w+\s+)*'([\s\S]*)'$/i);
+  const double = cmd.match(/^"?[^\s"]*?(?:powershell|pwsh|bash|zsh|sh|cmd)(?:\.exe)?"?\s+(?:-\w+\s+)*"([\s\S]*)"$/i);
+  if (single) cmd = single[1].replace(/'"'"'/g, "'").replace(/''/g, "'");
+  else if (double) cmd = double[1].replace(/\\"/g, '"').replace(/'"'([^"]*?)'"'/g, "'$1'");
+  return cmd.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).join('; ');
+}
+
+/** Splits a text stream into lines, calling onLine for each complete one. */
+function lineSplitter(onLine) {
+  let buf = '';
+  return {
+    push(chunk) {
+      buf += chunk;
+      const parts = buf.split('\n');
+      buf = parts.pop();
+      for (const p of parts) onLine(p);
+    },
+    end() {
+      if (buf) onLine(buf);
+      buf = '';
+    },
+  };
+}
+
+function runProcess(spec, { cwd, input, outLog, errLog, timeoutMs, onLine }) {
   return new Promise((resolve) => {
     const out = fs.openSync(outLog, 'w');
     const err = fs.openSync(errLog, 'w');
     let settled = false;
     let timedOut = false;
+    let exitCode = null;
+    let exited = false;
+    let grace = null;
+    const split = lineSplitter((l) => onLine && onLine(l));
     const finish = (result) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      clearTimeout(grace);
+      split.end();
       fs.closeSync(out);
       fs.closeSync(err);
       resolve({ ...result, timedOut });
@@ -194,7 +299,7 @@ function runProcess(spec, { cwd, input, outLog, errLog, timeoutMs }) {
     const child = spawn(spec.cmd, spec.args, {
       cwd,
       shell: spec.shell,
-      stdio: ['pipe', out, err],
+      stdio: ['pipe', 'pipe', err],
       windowsHide: true,
       detached: !isWin, // own process group on POSIX, so the timeout can kill the whole tree
     });
@@ -202,8 +307,21 @@ function runProcess(spec, { cwd, input, outLog, errLog, timeoutMs }) {
       timedOut = true;
       killTree(child);
     }, timeoutMs);
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (chunk) => {
+      if (settled) return;
+      fs.writeSync(out, chunk);
+      split.push(chunk);
+    });
     child.on('error', (error) => finish({ code: null, error }));
-    child.on('exit', (code) => finish({ code }));
+    // Wait for stdout to drain before finishing, but not forever: a leftover
+    // grandchild can hold the pipe open after Codex itself has exited.
+    child.on('exit', (code) => {
+      exited = true;
+      exitCode = code;
+      grace = setTimeout(() => finish({ code }), 5000);
+    });
+    child.on('close', (code) => finish({ code: exited ? exitCode : code }));
     child.stdin.on('error', () => {});
     child.stdin.end(input);
   });
@@ -211,10 +329,18 @@ function runProcess(spec, { cwd, input, outLog, errLog, timeoutMs }) {
 
 // ---------------------------------------------------------------- session
 
-/** The session ID that `codex exec` prints in its header ("session id: <uuid>"), or null. */
+const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+
+/**
+ * The Codex session ID, from the `thread.started` event of `codex exec --json`,
+ * or from the "session id: <uuid>" header of its plain-text log. Null if neither.
+ */
 export function parseSessionId(text) {
-  const m = (text || '').match(/^\s*session id:\s*([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\s*$/im);
-  return m ? m[1] : null;
+  const t = text || '';
+  const json = t.match(new RegExp(`"type"\\s*:\\s*"thread\\.started"[^\\n]*?"thread_id"\\s*:\\s*"(${UUID})"`, 'i'));
+  if (json) return json[1];
+  const header = t.match(new RegExp(`^\\s*session id:\\s*(${UUID})\\s*$`, 'im'));
+  return header ? header[1] : null;
 }
 
 /**
@@ -339,6 +465,7 @@ async function main(argv) {
     options: {
       scope: { type: 'string', default: '' },
       round: { type: 'string' },
+      quiet: { type: 'boolean', short: 'q' },
       help: { type: 'boolean', short: 'h' },
     },
   });
@@ -366,7 +493,7 @@ async function main(argv) {
   const file = (name) => path.join(reports, name);
   const promptFile = file(`round-${round}.prompt.md`);
   const lastMessage = file(`round-${round}.raw.txt`);
-  const outLog = file(`round-${round}.codex.log`);
+  const outLog = file(`round-${round}.codex.jsonl`); // codex exec --json events
   const errLog = file(`round-${round}.codex.err.log`);
 
   const prompt = buildPrompt({
@@ -386,15 +513,31 @@ async function main(argv) {
   console.log(`Codex QA round ${round} started at ${new Date().toLocaleTimeString()} (timeout ${timeoutMin} min). ` +
     `Codex: ${codex.path} (from ${codex.source})`);
 
+  // Live progress: printed (unless --quiet or liveProgress is false) and always
+  // written to reports/live.log, which you can keep open in your editor.
+  const liveLog = file('live.log');
+  const show = cfg.liveProgress !== false && !values.quiet;
+  fs.writeFileSync(liveLog, `Codex QA round ${round}, started ${new Date().toLocaleString()}\n`);
+  if (show) console.log(`Live progress (also in ${path.relative(root, liveLog)}):`);
+  const progress = createProgressFormatter({ root });
+  const onLine = (l) => {
+    for (const p of progress.line(l)) {
+      const stamped = `[${new Date().toLocaleTimeString([], { hour12: false })}] ${p}`;
+      fs.appendFileSync(liveLog, stamped + '\n');
+      if (show) console.log(stamped);
+    }
+  };
+
   const res = await runProcess(launchSpec(codex.path, args), {
-    cwd: root, input: prompt, outLog, errLog, timeoutMs: timeoutMin * 60_000,
+    cwd: root, input: prompt, outLog, errLog, timeoutMs: timeoutMin * 60_000, onLine,
   });
+  fs.appendFileSync(liveLog, `Codex finished at ${new Date().toLocaleString()} (exit code ${res.code})\n`);
   if (res.error) {
     console.log(`BLOCKED: could not start Codex (${res.error.message}).`);
     return EXIT.BLOCKED;
   }
 
-  const sessionId = parseSessionId(readText(errLog)) || parseSessionId(readText(outLog));
+  const sessionId = parseSessionId(readText(outLog)) || parseSessionId(readText(errLog));
   const session = sessionId ? { id: sessionId, resume: resumeCommand(codex, sessionId) } : null;
   const sessionLine = session ? `\nCodex session: ${session.id}\nOpen it with: ${session.resume}` : '';
 
@@ -406,9 +549,10 @@ async function main(argv) {
   const raw = readText(lastMessage);
   const verdict = parseVerdict(raw);
   if (!verdict) {
-    const tail = (readText(errLog) || '').split(/\r?\n/).slice(-40).join('\n');
+    const tail = (f, n) => (readText(f) || '').trimEnd().split(/\r?\n/).slice(-n).join('\n');
     console.log(`BLOCKED: Codex gave no readable verdict (exit code ${res.code}).${sessionLine}\n` +
-      `Last message: ${lastMessage}\nLogs: ${outLog}, ${errLog}\n--- stderr tail ---\n${tail}`);
+      `Last message: ${lastMessage}\nLogs: ${outLog}, ${errLog}\n` +
+      `--- last progress ---\n${tail(liveLog, 10)}\n--- stderr tail ---\n${tail(errLog, 40)}`);
     return EXIT.BLOCKED;
   }
 

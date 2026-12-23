@@ -9,7 +9,8 @@ In this project **Claude Code builds and Codex tests**.
 - **Codex runs the tests:**
   `node .ai-team/codex-test.mjs --scope "<what you built or changed, and how to run it>"`
   A round can take several minutes, so run it in the background and wait for
-  the notice that it finished. Then read `.ai-team/reports/latest.md`.
+  the notice that it finished. The user can follow it live in
+  `.ai-team/reports/live.log`. Then read `.ai-team/reports/latest.md`.
   Exit code 0 = PASS, 1 = FAIL, 2 = BLOCKED.
 - **Never edit, skip, weaken or delete Codex's tests** to get a pass. If you
   think a test contradicts TASK.md, add a dated entry with your reasoning to

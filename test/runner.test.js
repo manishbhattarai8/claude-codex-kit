@@ -6,7 +6,8 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { init } from '../lib/kit.js';
 import {
-  buildCodexArgs, DEFAULT_CONFIG, launchSpec, parseSessionId, parseVerdict, renderReport, resumeCommand,
+  buildCodexArgs, createProgressFormatter, DEFAULT_CONFIG, launchSpec, parseSessionId, parseVerdict, renderReport,
+  resumeCommand, shortCommand,
 } from '../template/ai-team/codex-test.mjs';
 
 const FAIL_VERDICT = {
@@ -27,8 +28,21 @@ const FAIL_VERDICT = {
 
 const SESSION_ID = '01a29ee7-eed1-7c80-ad87-9b8c5c3a8471';
 
-// A stand-in for `codex exec`: records its arguments and stdin, then writes
-// the verdict (from FAKE_VERDICT) to the -o file, as the real CLI does.
+// The events `codex exec --json` prints, shaped like a real run's.
+const EVENTS = [
+  { type: 'thread.started', thread_id: SESSION_ID },
+  { type: 'turn.started' },
+  { type: 'item.completed', item: { id: 'item_0', type: 'agent_message', text: 'I will run the tests.', phase: 'commentary' } },
+  { type: 'item.started', item: { id: 'item_1', type: 'command_execution', command: "/bin/bash -lc 'npm test'", exit_code: null, status: 'in_progress' } },
+  { type: 'item.completed', item: { id: 'item_1', type: 'command_execution', command: "/bin/bash -lc 'npm test'", aggregated_output: 'SECRET OUTPUT', exit_code: 1, status: 'failed' } },
+  { type: 'item.completed', item: { id: 'item_2', type: 'file_change', changes: [{ path: 'tests/math.test.js', kind: 'add' }], status: 'completed' } },
+  { type: 'item.completed', item: { id: 'item_3', type: 'agent_message', text: '{"verdict":"FAIL"}', phase: 'final_answer' } },
+  { type: 'turn.completed', usage: { input_tokens: 12345, cached_input_tokens: 1000, output_tokens: 67 } },
+];
+
+// A stand-in for `codex exec --json`: records its arguments and stdin, prints
+// the events above, and writes the verdict (from FAKE_VERDICT) to the -o file,
+// as the real CLI does.
 const FAKE_CODEX = `
 import fs from 'node:fs';
 const args = process.argv.slice(2);
@@ -36,9 +50,9 @@ const stdin = fs.readFileSync(0, 'utf8');
 fs.writeFileSync(process.env.FAKE_RECORD, JSON.stringify({ args, stdin }));
 const out = args[args.indexOf('-o') + 1];
 if (process.env.FAKE_VERDICT) fs.writeFileSync(out, process.env.FAKE_VERDICT);
-console.log('fake codex ran');
-console.error(['OpenAI Codex (fake)', '--------', 'session id: ' + SESSION_ID, '--------'].join('\\n'));
-`.replace('SESSION_ID', JSON.stringify(SESSION_ID));
+for (const e of EVENTS) console.log(JSON.stringify(e));
+console.error('a warning on stderr');
+`.replace('EVENTS', JSON.stringify(EVENTS));
 
 function setup() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cck-run-'));
@@ -76,7 +90,8 @@ test('renderReport lists failures and tolerates missing fields', () => {
   assert.doesNotThrow(() => renderReport({ verdict: 'PASS' }, 1));
 });
 
-test('parseSessionId reads the ID from the codex exec header', () => {
+test('parseSessionId reads the ID from JSON events or the plain-text header', () => {
+  assert.equal(parseSessionId(EVENTS.map((e) => JSON.stringify(e)).join('\n')), SESSION_ID);
   assert.equal(parseSessionId(`model: x\nsession id: ${SESSION_ID}\n--------`), SESSION_ID);
   assert.equal(parseSessionId('session id: not-a-uuid'), null);
   assert.equal(parseSessionId(''), null);
@@ -99,10 +114,35 @@ test('renderReport shows the Codex session only when there is one', () => {
   assert.match(md, new RegExp(`codex resume ${SESSION_ID}`));
 });
 
+test('the progress feed pairs commands with results and leaves out their output', () => {
+  let t = 0;
+  const f = createProgressFormatter({ root: process.cwd(), now: () => (t += 1500) });
+  const lines = EVENTS.flatMap((e) => f.line(JSON.stringify(e)));
+  assert.deepEqual(lines, [
+    `session id: ${SESSION_ID}`,
+    'codex: I will run the tests.',
+    '  run    npm test',
+    '  exit 1 npm test (1.5s)',
+    '  add    tests/math.test.js',
+    'codex: (sends its verdict)',
+    'tokens used: 12,345 in (1,000 cached), 67 out',
+  ]);
+  assert.deepEqual(f.line('not json'), []);
+  assert.deepEqual(f.line('{"type":"item.completed","item":{"type":"reasoning","text":"hmm"}}'), []);
+});
+
+test('shortCommand removes the shell wrapper', () => {
+  assert.equal(shortCommand("/bin/bash -lc 'npm test'"), 'npm test');
+  assert.equal(shortCommand(`"C:\\WINDOWS\\powershell.exe" -Command 'Get-Content a.txt'`), 'Get-Content a.txt');
+  assert.equal(shortCommand(`powershell.exe -Command "rg -g '"'!node_modules'"' x"`), "rg -g '!node_modules' x");
+  assert.equal(shortCommand("pwsh -Command 'a\n  b'"), 'a; b');
+  assert.equal(shortCommand(['npm', 'run', 'lint']), 'npm run lint');
+});
+
 test('buildCodexArgs sandboxes Codex and reads the prompt from stdin', () => {
   const args = buildCodexArgs({ ...DEFAULT_CONFIG, codexModel: 'm1', codexExtraArgs: ['--foo'] },
     { root: '/p', schema: '/p/s.json', lastMessage: '/p/o.txt' });
-  assert.deepEqual(args.slice(0, 2), ['exec', '--skip-git-repo-check']);
+  assert.deepEqual(args.slice(0, 3), ['exec', '--json', '--skip-git-repo-check']);
   assert.ok(args.join(' ').includes('-s workspace-write'));
   assert.ok(args.join(' ').includes('--output-schema /p/s.json'));
   assert.ok(args.join(' ').includes('-m m1'));
@@ -133,6 +173,15 @@ test('a FAIL round exits 1, writes reports and passes the full prompt to Codex',
   assert.match(stdin, /Build a calculator\./);
   assert.match(stdin, /added divide\(\)/);
 
+  // Live progress: printed and written to live.log, without command output.
+  assert.match(r.stdout, /\] {3}exit 1 npm test/);
+  assert.match(r.stdout, /\] {3}add {4}tests\/math\.test\.js/);
+  assert.doesNotMatch(r.stdout, /SECRET OUTPUT/);
+  const live = fs.readFileSync(path.join(dir, '.ai-team/reports/live.log'), 'utf8');
+  assert.match(live, /codex: I will run the tests\./);
+  assert.match(live, /tokens used: 12,345/);
+  assert.match(fs.readFileSync(path.join(dir, '.ai-team/reports/round-1.codex.jsonl'), 'utf8'), /SECRET OUTPUT/);
+
   assert.match(latest, new RegExp(`Codex session:\\*\\* \`${SESSION_ID}\``));
   assert.match(latest, new RegExp(`resume ${SESSION_ID}`));
   const history = fs.readFileSync(path.join(dir, '.ai-team/reports/history.log'), 'utf8');
@@ -149,6 +198,23 @@ test('rounds count up, and a PASS round exits 0', () => {
   assert.match(stdin, /round 1: \*\*FAIL\*\*/, 'round 2 should see the round 1 report');
   const history = fs.readFileSync(path.join(dir, '.ai-team/reports/history.log'), 'utf8').trim().split('\n');
   assert.equal(history.length, 2);
+});
+
+test('--quiet keeps progress out of the console but still writes live.log', () => {
+  const { dir, record } = setup();
+  const r = runRunner(dir, record, JSON.stringify(FAIL_VERDICT), ['--quiet']);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.doesNotMatch(r.stdout, /npm test/);
+  assert.match(r.stdout, /\*\*FAIL\*\*/);
+  assert.match(fs.readFileSync(path.join(dir, '.ai-team/reports/live.log'), 'utf8'), /exit 1 npm test/);
+});
+
+test('liveProgress: false in config.json works like --quiet', () => {
+  const { dir, record } = setup();
+  const cfgFile = path.join(dir, '.ai-team/config.json');
+  fs.writeFileSync(cfgFile, JSON.stringify({ ...JSON.parse(fs.readFileSync(cfgFile, 'utf8')), liveProgress: false }));
+  const r = runRunner(dir, record, JSON.stringify(FAIL_VERDICT));
+  assert.doesNotMatch(r.stdout, /npm test/);
 });
 
 test('a config.json with a UTF-8 BOM still loads', () => {
