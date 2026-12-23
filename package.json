@@ -1,6 +1,6 @@
 {
   "name": "claude-codex-kit",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Claude Code builds, OpenAI Codex tests: a two-agent build and QA loop you can drop into any project.",
   "type": "module",
   "bin": {

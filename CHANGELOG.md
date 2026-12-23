@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-23
+
 ### Added
 
 - Each round's report, `history.log` and console output now include the Codex
@@ -38,3 +40,7 @@ All notable changes to this project are documented here. The format follows
   writes Markdown reports.
 - Automatic discovery of Codex: config, `CODEX_PATH`, `PATH`, or the editor extension.
 - A disputes file that lets the builder challenge a test without editing it.
+
+[Unreleased]: https://github.com/manishbhattarai8/claude-codex-kit/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/manishbhattarai8/claude-codex-kit/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/manishbhattarai8/claude-codex-kit/releases/tag/v0.1.0
